@@ -3,9 +3,7 @@ name: Python Package CI
 on: [push]
 
 permissions:
-  # Important for at least docker gha cache
-  id-token: write # This is required for requesting the JWT
-  contents: read # This is required for actions/checkout
+  contents: read
 
 jobs:
   test-pytest:
@@ -59,57 +57,42 @@ jobs:
     - name: Test that pylint linter is passing, fails if not
       run: make test-pylint
 
+  push-latest:
+    needs: [test-pytest, test-formatting-linting]
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency:
+      group: dockerhub-r3-latest
+      cancel-in-progress: false
 
+    steps:
+    - name: Check out the tested commit
+      uses: actions/checkout@v4
 
-#   release:
-#     needs: [test-pytest, test-formatting-linting]
-#     if: ${{ github.ref == 'refs/heads/main' }}
-#     runs-on: ubuntu-latest
+    - name: Set up QEMU for ARM64 builds
+      uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      with:
+        platforms: arm64
 
-#     steps:
-#     - uses: actions/checkout@v4
-#       with:
-#         fetch-depth: 0
-#         # configure ssh key with github for use in 'publish release' step
-#         ssh-key: ${{ secrets.GITHUB_BOT_SSH_KEY }}
-#         lfs: true
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-#     - name: Set up Python
-#       uses: actions/setup-python@v5
-#       with:
-#         python-version: '3.10'
-#         cache: 'pip'
+    - name: Log in to Docker Hub
+      uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+      with:
+        username: ${{ secrets.DOCKERHUB_USERNAME }}
+        password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-#     - name: Configure AWS credentials
-#       uses: aws-actions/configure-aws-credentials@v1
-#       with:
-#         role-to-assume: arn:aws:iam::123456789012:role/github-oidc-role
-#         role-session-name: githubactionssession
-#         role-duration-seconds: 1200
-#         aws-region: 'us-east-1'
-
-#     - name: login to aws codeartifact (read only)
-#       run: make code-artifact-read-access
-
-#     - name: Setup dependencies for doing a release
-#       run: pip install .[release]
-
-#     - name: Configure Git Bot user
-#       run: |
-#         git config --global user.email "github-bot@example.com"
-#         git config --global user.name "GitHub Bot"
-
-#     - name: login to aws codeartifact (write)
-#       run: aws codeartifact login --tool twine --repository python-packages --domain code-artifacts --domain-owner 123456789012 --region us-east-1
-
-#     - name: publish release
-#       run: |
-#         if semantic-release print-version --next 2>&1 | grep -q "No release will be made."; then
-#           echo "No semantic commit messages found, forcing minor version update"
-#           semantic-release publish --minor -v DEBUG -D branch=main
-#         else
-#           echo "Founnd semantic commit message, generating new major/minor/patch version using this"
-#           semantic-release publish -v DEBUG -D branch=main
-#         fi
-
-
+    - name: Build and push latest
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        context: .
+        platforms: linux/amd64,linux/arm64
+        push: true
+        tags: st112024801/r3:latest
+        labels: |
+          org.opencontainers.image.source=https://github.com/kang1230kk/r3
+          org.opencontainers.image.revision=${{ github.sha }}
+        cache-from: type=gha,scope=r3-multiarch
+        cache-to: type=gha,scope=r3-multiarch,mode=max
